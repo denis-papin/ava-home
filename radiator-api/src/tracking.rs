@@ -41,10 +41,9 @@ pub fn current_tracking_id() -> Option<u64> {
 
 /// Axum middleware: run the whole request under its own tracking number.
 pub async fn track_request(request: Request, next: Next) -> Response {
-    let handler = TRACKING_ID
-        .scope(next_tracking_id(), async { next.run(request) })
-        .await;
-    handler.await
+    TRACKING_ID
+        .scope(next_tracking_id(), next.run(request))
+        .await
 }
 
 fn rolling_log(path: &Path, max_bytes: u64) -> anyhow::Result<RollingFileAppender> {
