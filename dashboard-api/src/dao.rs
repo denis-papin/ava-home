@@ -5,7 +5,7 @@ use chrono::{Local, NaiveTime};
 use serde_json::Value;
 
 use ava_toolkit::device_message::RegulationMapMsg;
-use commons_error::*;
+use anyhow::Context;
 use commons_pg::sql_transaction::CellValue;
 use commons_pg::sql_transaction2::{SQLConnection2, SQLQueryBlock2};
 
@@ -37,8 +37,8 @@ pub(crate) async fn get_current_regulation_map(
         CellValue::from_opt_naivetime(Some(Local::now().time())),
     );
 
-    let mut cnx = SQLConnection2::from_pool().await.map_err(tr_fwd!())?;
-    let mut trans = cnx.begin().await.map_err(tr_fwd!())?;
+    let mut cnx = SQLConnection2::from_pool().await?;
+    let mut trans = cnx.begin().await?;
 
     let query = SQLQueryBlock2 {
         sql_query: CURRENT_REGULATION_MAP_SQL.to_string(),
@@ -47,10 +47,9 @@ pub(crate) async fn get_current_regulation_map(
         params,
     };
 
-    let mut sql_result = query
-        .execute(&mut trans)
+    let mut sql_result = crate::request_log::read_sql("current_heating_plan", &query, &mut trans)
         .await
-        .map_err(err_fwd!("💣 Query failed, [{}]", &query.sql_query))?;
+        .context("Reading the current heating plan")?;
 
     if sql_result.next() {
         // let id = sql_result.get_int("id");

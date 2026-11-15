@@ -1942,6 +1942,7 @@ dependencies = [
  "commons-error",
  "env_logger",
  "log",
+ "log4rs",
  "radiator-toolkit",
  "reqwest",
  "serde",

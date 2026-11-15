@@ -10,6 +10,15 @@ use serde::Deserialize;
 /// Maximum time allowed for a whole Heatzy HTTP call (connect, send, read response).
 const HEATZY_HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Keep only the last four characters of a device ID in logs.
+pub fn masked_did(did: &str) -> String {
+    let suffix = match did.char_indices().rev().nth(4) {
+        Some((index, ch)) => &did[index + ch.len_utf8()..],
+        None => "",
+    };
+    format!("***{suffix}")
+}
+
 fn heatzy_http_client() -> reqwest::Result<reqwest::Client> {
     reqwest::Client::builder()
         .timeout(HEATZY_HTTP_TIMEOUT)
@@ -124,7 +133,7 @@ impl HeatzyClient {
             .json(&data)
             .send()
             .await
-            .map_err(HeatzyCallError::Request)?;
+            .map_err(|err| HeatzyCallError::Request(err.without_url()))?;
 
         if response.status().is_success() {
             Ok(())
@@ -136,7 +145,11 @@ impl HeatzyClient {
                 .unwrap_or_else(|_| "<unreadable response body>".to_string());
             Err(HeatzyCallError::HttpStatus {
                 status,
-                body: body.trim().to_string(),
+                body: if did.is_empty() {
+                    body.trim().to_owned()
+                } else {
+                    body.trim().replace(did, &masked_did(did))
+                },
             })
         }
     }
@@ -148,7 +161,7 @@ impl HeatzyClient {
             "password": self.password,
         });
         let redacted_body = serde_json::json!({
-            "username": self.username,
+            "username": "***",
             "password": "***",
         });
 
@@ -231,5 +244,17 @@ impl std::fmt::Display for HeatzyCallError {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::masked_did;
+
+    #[test]
+    fn logs_only_show_a_suffix_for_long_device_ids() {
+        assert_eq!(masked_did("example1234"), "***1234");
+        assert_eq!(masked_did("1234"), "***");
+        assert_eq!(masked_did(""), "***");
     }
 }

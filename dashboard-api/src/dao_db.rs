@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
-use anyhow::anyhow;
+use anyhow::{anyhow, Context};
 use chrono::{DateTime, Utc};
-use commons_error::*;
+
 use commons_pg::sql_transaction2::{SQLConnection2, SQLQueryBlock2, SQLTransaction2};
 use serde_derive::{Deserialize, Serialize};
 
@@ -12,7 +12,7 @@ pub(crate) struct RadiatorStatus {
 }
 
 pub(crate) async fn build_current_radiator_state_context(
-    mut trans: &mut SQLTransaction2<'_>,
+    trans: &mut SQLTransaction2<'_>,
 ) -> anyhow::Result<HashMap<String, String>> {
     let mut context = HashMap::new();
     let query = SQLQueryBlock2 {
@@ -25,11 +25,7 @@ pub(crate) async fn build_current_radiator_state_context(
         params: HashMap::new(),
     };
 
-    let r_sql_result = query.execute(&mut trans).await;
-    let mut sql_result = r_sql_result.map_err(err_fwd!(
-        "💣 Query failed, [{}], follower=[]",
-        &query.sql_query /*, &self.follower*/
-    ))?;
+    let mut sql_result = crate::request_log::read_sql("latest_radiator_states", &query, trans).await.context("Reading radiator states")?;
 
     while sql_result.next() {
         let device_name: String = sql_result
@@ -40,7 +36,7 @@ pub(crate) async fn build_current_radiator_state_context(
             .ok_or(anyhow!("Wrong state"))?;
         //let _ts_create = sql_result.get_timestamp_as_datetime("ts_create").ok_or(anyhow!("Wrong ts_create"))?;
 
-        let status: RadiatorStatus = serde_json::from_str(json_state.as_str()).unwrap();
+        let status: RadiatorStatus = serde_json::from_str(json_state.as_str()).context("Invalid stored radiator state")?;
 
         match device_name.as_str() {
             "external/rad_bureau" => {
@@ -69,8 +65,8 @@ pub(crate) async fn build_current_temp_context() -> anyhow::Result<HashMap<Strin
     let mut context = HashMap::new();
     let mut latest_by_room: HashMap<String, (f64, DateTime<Utc>)> = HashMap::new();
 
-    let mut cnx = SQLConnection2::from_pool().await.map_err(tr_fwd!())?;
-    let mut trans = cnx.begin().await.map_err(tr_fwd!())?;
+    let mut cnx = SQLConnection2::from_pool().await?;
+    let mut trans = cnx.begin().await?;
 
     // Ajoute le contexte pour le statut des radiateurs
     context.extend(
@@ -101,10 +97,7 @@ pub(crate) async fn build_current_temp_context() -> anyhow::Result<HashMap<Strin
         params,
     };
 
-    let mut sql_result = query.execute(&mut trans).await.map_err(err_fwd!(
-        "💣 Query failed, [{}], follower=[]",
-        &query.sql_query /*, &self.follower*/
-    ))?;
+    let mut sql_result = crate::request_log::read_sql("latest_temperatures", &query, &mut trans).await.context("Reading latest temperatures")?;
 
     while sql_result.next() {
         let device_name: String = sql_result

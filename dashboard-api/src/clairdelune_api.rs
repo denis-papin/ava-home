@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
-use anyhow::anyhow;
+use anyhow::{anyhow, Context};
 use ava_toolkit::device_message::RegulationMapMsg;
 use chrono::{DateTime, NaiveDateTime, Utc};
-use commons_error::*;
+
 use commons_pg::sql_transaction::CellValue;
 use commons_pg::sql_transaction2::{SQLConnection2, SQLQueryBlock2};
 use serde_derive::{Deserialize, Serialize};
@@ -204,7 +204,7 @@ fn room_config(room: &str) -> Option<RoomConfig> {
 
 fn parse_iso_datetime(raw: &str) -> anyhow::Result<DateTime<Utc>> {
     let naive =
-        NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S").map_err(err_fwd!("Bad date"))?;
+        NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S")?;
     Ok(DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc))
 }
 
@@ -422,8 +422,8 @@ fn map_heating_plan_row(
 }
 
 pub async fn get_heating_plan() -> anyhow::Result<HeatingPlanResponse> {
-    let mut cnx = SQLConnection2::from_pool().await.map_err(tr_fwd!())?;
-    let mut trans = cnx.begin().await.map_err(tr_fwd!())?;
+    let mut cnx = SQLConnection2::from_pool().await?;
+    let mut trans = cnx.begin().await?;
     let query = SQLQueryBlock2 {
         sql_query: HEATING_PLAN_SQL.to_string(),
         start: 0,
@@ -431,17 +431,16 @@ pub async fn get_heating_plan() -> anyhow::Result<HeatingPlanResponse> {
         params: HashMap::new(),
     };
 
-    let mut sql_result = query
-        .execute(&mut trans)
+    let mut sql_result = crate::request_log::read_sql("heating_plan", &query, &mut trans)
         .await
-        .map_err(err_fwd!("Heating plan query failed"))?;
+        .context("Heating plan query failed")?;
     let mut items = Vec::new();
 
     while sql_result.next() {
         let row = map_heating_plan_row(&sql_result)?;
         let regulation_map_msg: RegulationMapMsg =
             serde_json::from_value(row.regulation_map.clone())
-                .map_err(err_fwd!("Bad regulation_map"))?;
+                .context("Bad regulation_map")?;
 
         items.push(HeatingPlanItem {
             id: row.id,
@@ -500,19 +499,15 @@ pub async fn get_room_temperature_by_mode(
         "Unknown room. Expected one of: bureau, chambre, salon, couloir."
     ))?;
 
-    let start_dt = parse_iso_datetime(&query_params.start_date_time).map_err(err_fwd!(
-        "startDateTime and endDateTime must be valid ISO date-time strings."
-    ))?;
-    let end_dt = parse_iso_datetime(&query_params.end_date_time).map_err(err_fwd!(
-        "startDateTime and endDateTime must be valid ISO date-time strings."
-    ))?;
+    let start_dt = parse_iso_datetime(&query_params.start_date_time).context("startDateTime and endDateTime must be valid ISO date-time strings.")?;
+    let end_dt = parse_iso_datetime(&query_params.end_date_time).context("startDateTime and endDateTime must be valid ISO date-time strings.")?;
 
     if start_dt >= end_dt {
         return Err(anyhow!("startDateTime must be earlier than endDateTime."));
     }
 
-    let mut cnx = SQLConnection2::from_pool().await.map_err(tr_fwd!())?;
-    let mut trans = cnx.begin().await.map_err(tr_fwd!())?;
+    let mut cnx = SQLConnection2::from_pool().await?;
+    let mut trans = cnx.begin().await?;
 
     let mut mode_params = HashMap::new();
     mode_params.insert(
@@ -535,10 +530,9 @@ pub async fn get_room_temperature_by_mode(
         params: mode_params,
     };
 
-    let mut mode_sql_result = mode_query
-        .execute(&mut trans)
+    let mut mode_sql_result = crate::request_log::read_sql("radiator_mode_history", &mode_query, &mut trans)
         .await
-        .map_err(err_fwd!("Mode history query failed"))?;
+        .context("Mode history query failed")?;
     let mut mode_rows = Vec::new();
     while mode_sql_result.next() {
         mode_rows.push(ModeHistoryRow {
@@ -572,10 +566,9 @@ pub async fn get_room_temperature_by_mode(
         params: temperature_params,
     };
 
-    let mut temperature_sql_result = temperature_query
-        .execute(&mut trans)
+    let mut temperature_sql_result = crate::request_log::read_sql("temperature_history", &temperature_query, &mut trans)
         .await
-        .map_err(err_fwd!("Temperature history query failed"))?;
+        .context("Temperature history query failed")?;
     let mut temperature_rows = Vec::new();
     while temperature_sql_result.next() {
         temperature_rows.push(TemperatureHistoryRow {

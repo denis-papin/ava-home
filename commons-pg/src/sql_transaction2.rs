@@ -212,7 +212,6 @@ impl SQLQueryBlock2 {
 
         let mut query_builder = sqlx::query(new_sql_string.as_str());
 
-        let v_params_debug = v_params.clone();
         for param in v_params {
             query_builder = bind_cell_to_query(param, query_builder);
         }
@@ -220,11 +219,7 @@ impl SQLQueryBlock2 {
         let mut result_set = query_builder.fetch(&mut *sql_transaction.inner_transaction);
 
         let mut result: Vec<HashMap<String, CellValue>> = vec![];
-        while let Some(row) = result_set.try_next().await.map_err(err_fwd!(
-            "SQL query failed : {}, Params : {:?}",
-            new_sql_string.as_str(),
-            v_params_debug
-        ))? {
+        while let Some(row) = result_set.try_next().await.map_err(err_fwd!("SQL read failed"))? {
             let mut my_row: HashMap<String, CellValue> = HashMap::new();
 
             for col in row.columns() {

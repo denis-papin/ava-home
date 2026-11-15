@@ -368,7 +368,8 @@ async fn apply_radiator_mode_change(
 ) -> anyhow::Result<()> {
     info!(
         "\t📡 Send Heatzy command for radiator {} with DID {}",
-        radiator.radiator, radiator.did
+        radiator.radiator,
+        radiator_toolkit::masked_did(radiator.did)
     );
 
     set_heatzy_mode(
@@ -406,6 +407,7 @@ async fn save_input_temperatures(
 VALUES ($1, $2, timezone('UTC', current_timestamp))"#;
 
     for (device_name, temperature) in readings {
+        info!("🌡️ Received temperature from sensor {device_name}: {temperature} °C");
         client.execute(query, &[&device_name, &temperature]).await?;
         info!(
             "\t📝 Stored input temperature for sensor {} = [{}]",

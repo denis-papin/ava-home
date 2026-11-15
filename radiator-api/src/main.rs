@@ -23,10 +23,6 @@ async fn main() {
         "RUST_LOG",
         env::var_os("RUST_LOG").unwrap_or_else(|| "info".into()),
     );
-    tracking::init_logger();
-
-    info!("Starting AVA radiator-api 0.1.0");
-
     const PROJECT_CODE: &str = "radiator-api";
     const VAR_NAME: &str = "AVA_ENV";
 
@@ -37,7 +33,13 @@ async fn main() {
         &o_config_file,
         &Some("AVA_CLUSTER_PROFILE".to_string()),
     );
+    let log_file = props.get("log.file").map(std::path::Path::new);
+    if let Err(err) = tracking::init_logger(log_file) {
+        eprintln!("Cannot initialize radiator-api logging ({log_file:?}): {err}");
+        exit(1);
+    }
     set_prop_values(props);
+    info!("Starting AVA radiator-api 0.1.0");
 
     let port = read_props_or_die("server.port")
         .parse::<u16>()
