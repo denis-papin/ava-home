@@ -2,44 +2,48 @@
 @val external clearInterval: int => unit = "clearInterval"
 external asTimelineForm: {..} => TimelineHelpers.form = "%identity"
 
-let readErrorMessage = () => "Impossible de contacter dashboard-api."
+let readErrorMessage = (): string => "Impossible de contacter dashboard-api."
 
-let pendingMatches = (pendingRoomId, roomId) =>
+let pendingMatches = (pendingRoomId: option<string>, roomId: string): bool =>
   switch pendingRoomId {
   | Some(currentRoomId) => currentRoomId == roomId
   | None => false
   }
 
-let logError = (context, error) =>
+let logError = (context: string, error: exn): unit =>
   switch error {
   | Decode.DecodeError(message) => Console.error(`${context} : reponse inattendue (${message})`)
   | Http.HttpError(message) => Console.error(`${context} : ${message}`)
   | _ => Console.error2(context, error)
   }
 
-let defaultTimelineFilters = TimelineHelpers.makeDefaultTimelineFilters()
+let defaultTimelineFilters: TimelineHelpers.filters = TimelineHelpers.makeDefaultTimelineFilters()
 
 @react.component
-let make = () => {
-  let apiBaseUrl = DashboardApi.getApiBaseUrl()
-  let (rooms, setRooms) = React.useState(() => DashboardApi.createPlaceholderRooms())
-  let (isLoading, setIsLoading) = React.useState(() => true)
-  let (errorMessage, setErrorMessage) = React.useState(() => None)
-  let (pendingRoomId, setPendingRoomId) = React.useState(() => None)
-  let (timelineLoading, setTimelineLoading) = React.useState(() => true)
-  let (timelineSubmitPending, setTimelineSubmitPending) = React.useState(() => false)
-  let (timelineError, setTimelineError) = React.useState(() => None)
-  let (timelineViewModel, setTimelineViewModel) = React.useState(() => None)
+let make = (): React.element => {
+  let apiBaseUrl: string = DashboardApi.getApiBaseUrl()
+  let (rooms, setRooms) = React.useState((): array<DashboardApi.room> =>
+    DashboardApi.createPlaceholderRooms()
+  )
+  let (isLoading, setIsLoading) = React.useState((): bool => true)
+  let (errorMessage, setErrorMessage) = React.useState((): option<string> => None)
+  let (pendingRoomId, setPendingRoomId) = React.useState((): option<string> => None)
+  let (timelineLoading, setTimelineLoading) = React.useState((): bool => true)
+  let (timelineSubmitPending, setTimelineSubmitPending) = React.useState((): bool => false)
+  let (timelineError, setTimelineError) = React.useState((): option<string> => None)
+  let (timelineViewModel, setTimelineViewModel) = React.useState((): option<
+    TimelineHelpers.viewModel,
+  > => None)
 
-  let loadDashboard = () => {
+  let loadDashboard = (): unit => {
     DashboardApi.fetchDashboardRooms(apiBaseUrl)
-    ->Promise.then(nextRooms => {
+    ->Promise.then((nextRooms: array<DashboardApi.room>): promise<unit> => {
       setRooms(_previous => nextRooms)
       setErrorMessage(_previous => None)
       setIsLoading(_previous => false)
       Promise.resolve()
     })
-    ->Promise.catch(error => {
+    ->Promise.catch((error: exn): promise<unit> => {
       logError("Chargement des pieces", error)
       setErrorMessage(_previous => Some(readErrorMessage()))
       setIsLoading(_previous => false)
@@ -48,21 +52,26 @@ let make = () => {
     ->ignore
   }
 
-  let loadTimeline = (~room, ~startDateTime, ~endDateTime, ~showButtonLoading) => {
+  let loadTimeline = (
+    ~room: string,
+    ~startDateTime: string,
+    ~endDateTime: string,
+    ~showButtonLoading: bool,
+  ): unit => {
     setTimelineLoading(_previous => true)
     if showButtonLoading {
       setTimelineSubmitPending(_previous => true)
     }
 
     TimelineHelpers.fetchRoomTemperatureByMode(apiBaseUrl, room, startDateTime, endDateTime)
-    ->Promise.then(response => {
+    ->Promise.then((response: TimelineHelpers.response): promise<unit> => {
       setTimelineViewModel(_previous => Some(TimelineHelpers.buildTimelineViewModel(response)))
       setTimelineError(_previous => None)
       setTimelineLoading(_previous => false)
       setTimelineSubmitPending(_previous => false)
       Promise.resolve()
     })
-    ->Promise.catch(error => {
+    ->Promise.catch((error: exn): promise<unit> => {
       logError("Chargement de la timeline", error)
       setTimelineError(_previous => Some("Impossible de charger l'historique de temperature."))
       setTimelineLoading(_previous => false)
@@ -72,7 +81,7 @@ let make = () => {
     ->ignore
   }
 
-  React.useEffect0(() => {
+  React.useEffect0((): option<unit => unit> => {
     loadDashboard()
     loadTimeline(
       ~room=defaultTimelineFilters.room,
@@ -81,14 +90,14 @@ let make = () => {
       ~showButtonLoading=false,
     )
 
-    let intervalId = setInterval(() => {
+    let intervalId: int = setInterval((): unit => {
       loadDashboard()
     }, 30000)
 
     Some(() => clearInterval(intervalId))
   })
 
-  let applyTimelineFilters = (filters: TimelineHelpers.filters) => {
+  let applyTimelineFilters = (filters: TimelineHelpers.filters): unit => {
     loadTimeline(
       ~room=filters.room,
       ~startDateTime=filters.startDateTime,
@@ -97,17 +106,17 @@ let make = () => {
     )
   }
 
-  let spinRoomStatus = (roomId, currentStatus) => {
+  let spinRoomStatus = (roomId: string, currentStatus: DashboardApi.status): unit => {
     setPendingRoomId(_previous => Some(roomId))
 
     DashboardApi.spinRadiatorStatus(apiBaseUrl, roomId, currentStatus)
-    ->Promise.then(nextStatus => {
-      setRooms(previousRooms => DashboardApi.replaceRoomStatus(previousRooms, roomId, nextStatus))
+    ->Promise.then((nextStatus: DashboardApi.status): promise<unit> => {
+      setRooms((previousRooms: array<DashboardApi.room>): array<DashboardApi.room> => DashboardApi.replaceRoomStatus(previousRooms, roomId, nextStatus))
       setPendingRoomId(_previous => None)
       setErrorMessage(_previous => None)
       Promise.resolve()
     })
-    ->Promise.catch(error => {
+    ->Promise.catch((error: exn): promise<unit> => {
       logError("Changement de mode", error)
       setPendingRoomId(_previous => None)
       setErrorMessage(_previous => Some(readErrorMessage()))
@@ -116,19 +125,19 @@ let make = () => {
     ->ignore
   }
 
-  let roomCards =
+  let roomCards: array<React.element> =
     rooms
-    ->Array.map(room => {
-      let roomId = room.id
-      let status = room.status
-      let statusTone = DashboardApi.statusTone(status)
-      let displayedElapsed =
+    ->Array.map((room: DashboardApi.room): React.element => {
+      let roomId: string = room.id
+      let status: DashboardApi.status = room.status
+      let statusTone: string = DashboardApi.statusTone(status)
+      let displayedElapsed: string =
         switch room.tsCreate {
         | Some(tsCreate) => DashboardApi.formatElapsed(tsCreate)
         | None => room.elapsedLabel
         }
-      let isPending = pendingMatches(pendingRoomId, roomId)
-      let actionLabel = isPending ? "Mise a jour..." : "Changer le mode"
+      let isPending: bool = pendingMatches(pendingRoomId, roomId)
+      let actionLabel: string = isPending ? "Mise a jour..." : "Changer le mode"
 
       <article key=roomId className="roomCard">
         <div className="roomCard__body">
@@ -172,7 +181,7 @@ let make = () => {
       </article>
     })
 
-  let timelineSection =
+  let timelineSection: React.element =
     switch timelineViewModel {
     | None =>
       <div className="timelineEmpty">
@@ -194,7 +203,7 @@ let make = () => {
 
           <form
             className="timelineFilters"
-            onSubmit={event => {
+            onSubmit={(event: ReactEvent.Form.t): unit => {
               event->ReactEvent.Form.preventDefault
               applyTimelineFilters(
                 TimelineHelpers.readTimelineFilters(event->ReactEvent.Form.currentTarget->asTimelineForm),
@@ -248,7 +257,7 @@ let make = () => {
             </div>
             <div className="timelineLegend">
               {viewModel.legend
-               ->Array.map(item =>
+               ->Array.map((item: TimelineHelpers.legendItem): React.element =>
                  <span key={item.mode} className="timelineLegend__item">
                     <span
                      className={
@@ -302,7 +311,7 @@ let make = () => {
                 />
 
                 {chartModel.rects
-                 ->Array.mapWithIndex((item, index) =>
+                 ->Array.mapWithIndex((item: TimelineHelpers.chartRect, index: int): React.element =>
                    <rect
                      key={"rect-" ++ Int.toString(index)}
                      x={item.x->Float.toString}
@@ -315,7 +324,7 @@ let make = () => {
                  ->React.array}
 
                 {chartModel.yGuides
-                 ->Array.mapWithIndex((guide, index) =>
+                 ->Array.mapWithIndex((guide: TimelineHelpers.chartGuide, index: int): React.element =>
                    <React.Fragment key={"yg-" ++ Int.toString(index)}>
                      <line
                        x1={guide.lineX1->Float.toString}
@@ -337,7 +346,7 @@ let make = () => {
                  ->React.array}
 
                 {chartModel.xGuides
-                 ->Array.mapWithIndex((guide, index) =>
+                 ->Array.mapWithIndex((guide: TimelineHelpers.chartGuide, index: int): React.element =>
                    <React.Fragment key={"xg-" ++ Int.toString(index)}>
                      <line
                        x1={guide.lineX1->Float.toString}
@@ -383,7 +392,7 @@ let make = () => {
                 />
 
                 {chartModel.points
-                 ->Array.mapWithIndex((point, index) =>
+                 ->Array.mapWithIndex((point: TimelineHelpers.chartPoint, index: int): React.element =>
                    <circle
                      key={"pt-" ++ Int.toString(index)}
                      cx={point.cx->Float.toString}
@@ -417,7 +426,7 @@ let make = () => {
 
           <div className="timelineStats">
             {viewModel.stats
-             ->Array.map(item =>
+             ->Array.map((item: TimelineHelpers.statItem): React.element =>
                <div key={item.label} className="timelineStatCard">
                  <span>{item.label->React.string}</span>
                  <strong>{item.value->React.string}</strong>

@@ -3,44 +3,55 @@
 
 exception DecodeError(string)
 
-let fail = (path, expected) => throw(DecodeError(`${path} : ${expected} attendu`))
+// Un decodeur transforme une valeur JSON (situee a `path`) en valeur typee.
+type decoder<'a> = (JSON.t, string) => 'a
 
-let object = (json: JSON.t, path) =>
+let fail = (path: string, expected: string): 'a =>
+  throw(DecodeError(`${path} : ${expected} attendu`))
+
+let object = (json: JSON.t, path: string): dict<JSON.t> =>
   switch json {
   | Object(dict) => dict
   | _ => fail(path, "objet")
   }
 
-let string = (json: JSON.t, path) =>
+let string = (json: JSON.t, path: string): string =>
   switch json {
   | String(value) => value
   | _ => fail(path, "texte")
   }
 
-let float = (json: JSON.t, path) =>
+let float = (json: JSON.t, path: string): float =>
   switch json {
   | Number(value) => value
   | _ => fail(path, "nombre")
   }
 
-let int = (json, path) => float(json, path)->Float.toInt
+let int = (json: JSON.t, path: string): int => float(json, path)->Float.toInt
 
-let array = (json: JSON.t, path, decodeItem) =>
+let array = (json: JSON.t, path: string, decodeItem: decoder<'a>): array<'a> =>
   switch json {
   | Array(items) =>
-    items->Array.mapWithIndex((item, index) => decodeItem(item, `${path}[${Int.toString(index)}]`))
+    items->Array.mapWithIndex((item: JSON.t, index: int): 'a =>
+      decodeItem(item, `${path}[${Int.toString(index)}]`)
+    )
   | _ => fail(path, "tableau")
   }
 
-let field = (dict, key, path, decodeValue) => {
-  let fieldPath = `${path}.${key}`
+let field = (dict: dict<JSON.t>, key: string, path: string, decodeValue: decoder<'a>): 'a => {
+  let fieldPath: string = `${path}.${key}`
   switch dict->Dict.get(key) {
   | Some(value) => decodeValue(value, fieldPath)
   | None => fail(fieldPath, "champ")
   }
 }
 
-let optionalField = (dict, key, path, decodeValue) =>
+let optionalField = (
+  dict: dict<JSON.t>,
+  key: string,
+  path: string,
+  decodeValue: decoder<'a>,
+): option<'a> =>
   switch dict->Dict.get(key) {
   | None | Some(JSON.Null) => None
   | Some(value) => Some(decodeValue(value, `${path}.${key}`))

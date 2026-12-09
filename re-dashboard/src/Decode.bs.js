@@ -53,7 +53,7 @@ function field(dict, key, path, decodeValue) {
   let fieldPath = path + `.` + key;
   let value = dict[key];
   if (value !== undefined) {
-    return decodeValue(Primitive_option.valFromOption(value), fieldPath);
+    return decodeValue(value, fieldPath);
   } else {
     return fail(fieldPath, "champ");
   }

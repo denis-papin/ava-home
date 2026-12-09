@@ -20,37 +20,38 @@ type response = {
   sections: array<section>,
 }
 
-let decodeReading = (json, path): reading => {
-  let dict = json->Decode.object(path)
+let decodeReading = (json: JSON.t, path: string): reading => {
+  let dict: dict<JSON.t> = json->Decode.object(path)
   {
     temperature: dict->Decode.field("temperature", path, Decode.float),
     measuredAt: dict->Decode.field("measuredAt", path, Decode.string),
   }
 }
 
-let decodeSection = (json, path): section => {
-  let dict = json->Decode.object(path)
+let decodeSection = (json: JSON.t, path: string): section => {
+  let dict: dict<JSON.t> = json->Decode.object(path)
   {
     mode: dict->Decode.field("mode", path, Decode.string),
     startDateTime: dict->Decode.field("startDateTime", path, Decode.string),
     endDateTime: dict->Decode.field("endDateTime", path, Decode.string),
-    temperatures: dict->Decode.field("temperatures", path, (json, path) =>
-      json->Decode.array(path, decodeReading)
-    ),
+    temperatures: dict->Decode.field("temperatures", path, (json: JSON.t, path: string): array<
+      reading,
+    > => json->Decode.array(path, decodeReading)),
   }
 }
 
-let decodeResponse = (json): response => {
-  let path = "room_temperature_by_mode"
-  let dict = json->Decode.object(path)
+let decodeResponse = (json: JSON.t): response => {
+  let path: string = "room_temperature_by_mode"
+  let dict: dict<JSON.t> = json->Decode.object(path)
   {
     room: dict->Decode.field("room", path, Decode.string),
     startDateTime: dict->Decode.field("startDateTime", path, Decode.string),
     endDateTime: dict->Decode.field("endDateTime", path, Decode.string),
     sectionCount: dict->Decode.optionalField("sectionCount", path, Decode.int),
-    sections: switch dict->Decode.optionalField("sections", path, (json, path) =>
-      json->Decode.array(path, decodeSection)
-    ) {
+    sections: switch dict->Decode.optionalField("sections", path, (
+      json: JSON.t,
+      path: string,
+    ): array<section> => json->Decode.array(path, decodeSection)) {
     | Some(sections) => sections
     | None => []
     },
@@ -66,7 +67,7 @@ type modeTone =
   | Stop
   | Neutral
 
-let modeTone = mode =>
+let modeTone = (mode: string): modeTone =>
   switch mode->String.toUpperCase {
   | "CFT" | "CRF" => Heat
   | "ECO" => Eco
@@ -75,7 +76,7 @@ let modeTone = mode =>
   | _ => Neutral
   }
 
-let colorForTone = tone =>
+let colorForTone = (tone: modeTone): string =>
   switch tone {
   | Heat => "rgba(220, 95, 69, 0.22)"
   | Eco => "rgba(98, 153, 120, 0.22)"
@@ -84,7 +85,7 @@ let colorForTone = tone =>
   | Neutral => "rgba(188, 168, 130, 0.22)"
   }
 
-let legendClassForTone = tone =>
+let legendClassForTone = (tone: modeTone): string =>
   switch tone {
   | Heat => "timelineLegend__swatch--heat"
   | Eco => "timelineLegend__swatch--eco"
@@ -96,42 +97,59 @@ let legendClassForTone = tone =>
 // ---------- Dates et formatage ----------
 
 // L'API renvoie des dates UTC, parfois sans le "Z" final.
-let parseApiDate = value => Date.fromString(value->String.endsWith("Z") ? value : value ++ "Z")
+let parseApiDate = (value: string): Date.t =>
+  Date.fromString(value->String.endsWith("Z") ? value : value ++ "Z")
 
-let pad2 = value => value < 10 ? `0${Int.toString(value)}` : Int.toString(value)
+let pad2 = (value: int): string => value < 10 ? `0${Int.toString(value)}` : Int.toString(value)
 
-let toLocalInputValue = date =>
+let toLocalInputValue = (date: Date.t): string =>
   `${Int.toString(date->Date.getFullYear)}-${pad2(date->Date.getMonth + 1)}-${pad2(
       date->Date.getDate,
     )}T${pad2(date->Date.getHours)}:${pad2(date->Date.getMinutes)}`
 
-let toApiDateTime = value => value->String.length == 16 ? value ++ ":00" : value
+let toApiDateTime = (value: string): string => value->String.length == 16 ? value ++ ":00" : value
 
-let hourMinute = date => `${pad2(date->Date.getHours)}:${pad2(date->Date.getMinutes)}`
+let hourMinute = (date: Date.t): string =>
+  `${pad2(date->Date.getHours)}:${pad2(date->Date.getMinutes)}`
 
-let monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+let monthNames: array<string> = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+]
 
-let formatDateLabel = value => {
-  let date = parseApiDate(value)
-  let month = monthNames->Array.get(date->Date.getMonth)->Option.getOr("?")
+let formatDateLabel = (value: string): string => {
+  let date: Date.t = parseApiDate(value)
+  let month: string = monthNames->Array.get(date->Date.getMonth)->Option.getOr("?")
   `${month} ${Int.toString(date->Date.getDate)}, ${hourMinute(date)}`
 }
 
-let formatTemp = value => `${value->Float.toFixed(~digits=1)}°C`
+let formatTemp = (value: float): string => `${value->Float.toFixed(~digits=1)}°C`
 
-let capitalize = value =>
-  value == "" ? value : value->String.slice(~start=0, ~end=1)->String.toUpperCase ++ value->String.slice(~start=1)
+let capitalize = (value: string): string =>
+  value == ""
+    ? value
+    : value->String.slice(~start=0, ~end=1)->String.toUpperCase ++ value->String.slice(~start=1)
 
 type resolvedOptions = {timeZone?: string}
 type dateTimeFormat
 @new @scope("Intl") external makeDateTimeFormat: unit => dateTimeFormat = "DateTimeFormat"
 @send external resolvedOptions: dateTimeFormat => resolvedOptions = "resolvedOptions"
 
-let timezoneLabel = () => {
-  let offsetMinutes = -(Date.make()->Date.getTimezoneOffset)
-  let sign = offsetMinutes >= 0 ? "+" : "-"
-  let absoluteMinutes = Math.Int.abs(offsetMinutes)
-  let zoneName = switch makeDateTimeFormat()->resolvedOptions {
+let timezoneLabel = (): string => {
+  let offsetMinutes: int = -(Date.make()->Date.getTimezoneOffset)
+  let sign: string = offsetMinutes >= 0 ? "+" : "-"
+  let absoluteMinutes: int = Math.Int.abs(offsetMinutes)
+  let zoneName: string = switch makeDateTimeFormat()->resolvedOptions {
   | {timeZone} if timeZone != "" => timeZone
   | _ => "Local time"
   }
@@ -147,8 +165,8 @@ type filters = {
 }
 
 let makeDefaultTimelineFilters = (): filters => {
-  let now = Date.make()
-  let startDate = Date.fromTime(now->Date.getTime -. 24. *. 60. *. 60. *. 1000.)
+  let now: Date.t = Date.make()
+  let startDate: Date.t = Date.fromTime(now->Date.getTime -. 24. *. 60. *. 60. *. 1000.)
   {
     room: "bureau",
     startDateTime: toLocalInputValue(startDate),
@@ -161,9 +179,9 @@ type formData
 @new external makeFormData: form => formData = "FormData"
 @send @return(nullable) external formDataGet: (formData, string) => option<string> = "get"
 
-let readTimelineFilters = (form): filters => {
-  let formData = makeFormData(form)
-  let text = key => formData->formDataGet(key)->Option.getOr("")
+let readTimelineFilters = (form: form): filters => {
+  let formData: formData = makeFormData(form)
+  let text = (key: string): string => formData->formDataGet(key)->Option.getOr("")
   {
     room: switch text("room") {
     | "" => "bureau"
@@ -174,16 +192,24 @@ let readTimelineFilters = (form): filters => {
   }
 }
 
-let fetchRoomTemperatureByMode = async (apiBaseUrl, room, startDateTime, endDateTime) => {
-  let query = Http.queryString([
+let fetchRoomTemperatureByMode = async (
+  apiBaseUrl: string,
+  room: string,
+  startDateTime: string,
+  endDateTime: string,
+): response => {
+  let query: string = Http.queryString([
     ("room", room),
     ("startDateTime", toApiDateTime(startDateTime)),
     ("endDateTime", toApiDateTime(endDateTime)),
   ])
-  let response = await Http.fetch(`${apiBaseUrl}/room_temperature_by_mode?${query}`, {cache: "no-store"})
+  let response: Http.response = await Http.fetch(
+    `${apiBaseUrl}/room_temperature_by_mode?${query}`,
+    {cache: "no-store"},
+  )
 
   if !(response->Http.ok) {
-    let apiMessage = switch await Http.jsonOrNone(response) {
+    let apiMessage: option<string> = switch await Http.jsonOrNone(response) {
     | Some(Object(body)) =>
       switch body->Dict.get("error") {
       | Some(String(message)) => Some(message)
@@ -267,27 +293,28 @@ type viewModel = {
   subtitle: string,
 }
 
-let uniqueModes = (sections: array<section>) =>
-  sections->Array.reduce([], (modes, section) =>
+let uniqueModes = (sections: array<section>): array<string> =>
+  sections->Array.reduce([], (modes: array<string>, section: section): array<string> =>
     modes->Array.includes(section.mode) ? modes : modes->Array.concat([section.mode])
   )
 
-let legendFor = sections =>
-  uniqueModes(sections)->Array.map(mode => {mode, tone: modeTone(mode)})
+let legendFor = (sections: array<section>): array<legendItem> =>
+  uniqueModes(sections)->Array.map((mode: string): legendItem => {mode, tone: modeTone(mode)})
 
 let computeStats = (readings: array<reading>): array<statItem> =>
   switch readings[0] {
   | None => []
   | Some(first) =>
-    let (min, max, total) = readings->Array.reduce(
-      (first.temperature, first.temperature, 0.),
-      ((min, max, total), reading) => (
+    let (min, max, total): (float, float, float) =
+      readings->Array.reduce((first.temperature, first.temperature, 0.), (
+        (min, max, total): (float, float, float),
+        reading: reading,
+      ): (float, float, float) => (
         Math.min(min, reading.temperature),
         Math.max(max, reading.temperature),
         total +. reading.temperature,
-      ),
-    )
-    let count = readings->Array.length
+      ))
+    let count: int = readings->Array.length
     [
       {label: "Samples", value: Int.toString(count)},
       {label: "Minimum", value: formatTemp(min)},
@@ -297,44 +324,46 @@ let computeStats = (readings: array<reading>): array<statItem> =>
   }
 
 // Une plage nulle (ou invalide) ferait diviser par zero.
-let nonZero = value => value == 0. || Float.isNaN(value) ? 1. : value
+let nonZero = (value: float): float => value == 0. || Float.isNaN(value) ? 1. : value
 
-let buildChart = (data: response, readings: array<reading>) => {
-  let width = 1100.
-  let height = 520.
-  let marginLeft = 62.
-  let marginRight = 24.
-  let marginTop = 28.
-  let marginBottom = 52.
-  let plotWidth = width -. marginLeft -. marginRight
-  let plotHeight = height -. marginTop -. marginBottom
-  let startMs = parseApiDate(data.startDateTime)->Date.getTime
-  let endMs = parseApiDate(data.endDateTime)->Date.getTime
+let buildChart = (data: response, readings: array<reading>): chartModel => {
+  let width: float = 1100.
+  let height: float = 520.
+  let marginLeft: float = 62.
+  let marginRight: float = 24.
+  let marginTop: float = 28.
+  let marginBottom: float = 52.
+  let plotWidth: float = width -. marginLeft -. marginRight
+  let plotHeight: float = height -. marginTop -. marginBottom
+  let startMs: float = parseApiDate(data.startDateTime)->Date.getTime
+  let endMs: float = parseApiDate(data.endDateTime)->Date.getTime
 
-  let temperatures = readings->Array.map(reading => reading.temperature)
-  let minTemp = Math.minMany(temperatures)
-  let maxTemp = Math.maxMany(temperatures)
-  let padding = maxTemp -. minTemp > 0.5 ? (maxTemp -. minTemp) *. 0.14 : 0.5
-  let yMin = minTemp -. padding
-  let yMax = maxTemp +. padding
-  let xRange = nonZero(endMs -. startMs)
-  let yRange = nonZero(yMax -. yMin)
-  let xFor = ms => marginLeft +. (ms -. startMs) /. xRange *. plotWidth
-  let yFor = temp => marginTop +. plotHeight -. (temp -. yMin) /. yRange *. plotHeight
-  let xForDate = value => xFor(parseApiDate(value)->Date.getTime)
+  let temperatures: array<float> =
+    readings->Array.map((reading: reading): float => reading.temperature)
+  let minTemp: float = Math.minMany(temperatures)
+  let maxTemp: float = Math.maxMany(temperatures)
+  let padding: float = maxTemp -. minTemp > 0.5 ? (maxTemp -. minTemp) *. 0.14 : 0.5
+  let yMin: float = minTemp -. padding
+  let yMax: float = maxTemp +. padding
+  let xRange: float = nonZero(endMs -. startMs)
+  let yRange: float = nonZero(yMax -. yMin)
+  let xFor = (ms: float): float => marginLeft +. (ms -. startMs) /. xRange *. plotWidth
+  let yFor = (temp: float): float =>
+    marginTop +. plotHeight -. (temp -. yMin) /. yRange *. plotHeight
+  let xForDate = (value: string): float => xFor(parseApiDate(value)->Date.getTime)
 
-  let linePath =
+  let linePath: string =
     readings
-    ->Array.mapWithIndex((reading, index) => {
-      let x = xForDate(reading.measuredAt)->Float.toFixed(~digits=2)
-      let y = yFor(reading.temperature)->Float.toFixed(~digits=2)
+    ->Array.mapWithIndex((reading: reading, index: int): string => {
+      let x: string = xForDate(reading.measuredAt)->Float.toFixed(~digits=2)
+      let y: string = yFor(reading.temperature)->Float.toFixed(~digits=2)
       `${index == 0 ? "M" : "L"} ${x} ${y}`
     })
     ->Array.join(" ")
 
-  let rects = data.sections->Array.map(section => {
-    let startX = xForDate(section.startDateTime)
-    let endX = xForDate(section.endDateTime)
+  let rects: array<chartRect> = data.sections->Array.map((section: section): chartRect => {
+    let startX: float = xForDate(section.startDateTime)
+    let endX: float = xForDate(section.endDateTime)
     {
       x: startX,
       y: marginTop,
@@ -344,9 +373,9 @@ let buildChart = (data: response, readings: array<reading>) => {
     }
   })
 
-  let yGuides = Array.fromInitializer(~length=6, index => {
-    let value = yMin +. Int.toFloat(index) /. 5. *. (yMax -. yMin)
-    let y = yFor(value)
+  let yGuides: array<chartGuide> = Array.fromInitializer(~length=6, (index: int): chartGuide => {
+    let value: float = yMin +. Int.toFloat(index) /. 5. *. (yMax -. yMin)
+    let y: float = yFor(value)
     {
       lineX1: marginLeft,
       lineY1: y,
@@ -359,9 +388,9 @@ let buildChart = (data: response, readings: array<reading>) => {
     }
   })
 
-  let xGuides = Array.fromInitializer(~length=9, index => {
-    let ms = startMs +. Int.toFloat(index) /. 8. *. (endMs -. startMs)
-    let x = xFor(ms)
+  let xGuides: array<chartGuide> = Array.fromInitializer(~length=9, (index: int): chartGuide => {
+    let ms: float = startMs +. Int.toFloat(index) /. 8. *. (endMs -. startMs)
+    let x: float = xFor(ms)
     {
       lineX1: x,
       lineY1: marginTop,
@@ -374,7 +403,7 @@ let buildChart = (data: response, readings: array<reading>) => {
     }
   })
 
-  let points = readings->Array.map(reading => {
+  let points: array<chartPoint> = readings->Array.map((reading: reading): chartPoint => {
     cx: xForDate(reading.measuredAt),
     cy: yFor(reading.temperature),
   })
@@ -401,10 +430,13 @@ let buildChart = (data: response, readings: array<reading>) => {
 }
 
 let buildTimelineViewModel = (data: response): viewModel => {
-  let readings = data.sections->Array.flatMap(section => section.temperatures)
-  let title = `${capitalize(data.room)} temperature timeline`
-  let subtitle = `${formatDateLabel(data.startDateTime)} to ${formatDateLabel(data.endDateTime)}`
-  let legend = legendFor(data.sections)
+  let readings: array<reading> =
+    data.sections->Array.flatMap((section: section): array<reading> => section.temperatures)
+  let title: string = `${capitalize(data.room)} temperature timeline`
+  let subtitle: string = `${formatDateLabel(data.startDateTime)} to ${formatDateLabel(
+      data.endDateTime,
+    )}`
+  let legend: array<legendItem> = legendFor(data.sections)
 
   if readings->Array.length == 0 {
     {
@@ -417,7 +449,7 @@ let buildTimelineViewModel = (data: response): viewModel => {
       subtitle,
     }
   } else {
-    let sectionCount = switch data.sectionCount {
+    let sectionCount: int = switch data.sectionCount {
     | Some(count) if count > 0 => count
     | _ => data.sections->Array.length
     }

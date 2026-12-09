@@ -6,8 +6,6 @@ import * as Decode from "./Decode.bs.js";
 import * as DashboardApi from "./DashboardApi.bs.js";
 import * as Stdlib_Promise from "@rescript/runtime/lib/es6/Stdlib_Promise.js";
 import * as TimelineHelpers from "./TimelineHelpers.bs.js";
-import * as Primitive_object from "@rescript/runtime/lib/es6/Primitive_object.js";
-import * as Primitive_option from "@rescript/runtime/lib/es6/Primitive_option.js";
 import * as JsxRuntime from "react/jsx-runtime";
 
 function readErrorMessage() {
@@ -16,7 +14,7 @@ function readErrorMessage() {
 
 function pendingMatches(pendingRoomId, roomId) {
   if (pendingRoomId !== undefined) {
-    return Primitive_object.equal(Primitive_option.valFromOption(pendingRoomId), roomId);
+    return pendingRoomId === roomId;
   } else {
     return false;
   }

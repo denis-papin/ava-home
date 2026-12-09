@@ -18,14 +18,16 @@ exception HttpError(string)
 @val external encodeURIComponent: string => string = "encodeURIComponent"
 
 // Corps JSON de la reponse, ou None s'il est absent ou invalide.
-let jsonOrNone = async response =>
+let jsonOrNone = async (response: response): option<JSON.t> =>
   try {
     Some(await response->json)
   } catch {
   | _ => None
   }
 
-let queryString = params =>
+let queryString = (params: array<(string, string)>): string =>
   params
-  ->Array.map(((key, value)) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
+  ->Array.map(((key, value): (string, string)): string =>
+    `${encodeURIComponent(key)}=${encodeURIComponent(value)}`
+  )
   ->Array.join("&")

@@ -26,68 +26,69 @@ let roomDefinitions: array<roomDefinition> = [
   {id: "couloir", label: "Couloir", targetKey: "tc_couloir"},
 ]
 
-let defaultApiOrigin = "http://127.0.0.1:2090"
+let defaultApiOrigin: string = "http://127.0.0.1:2090"
 
 // Remplace statiquement par Vite au build ; absent hors Vite (tests Node).
 let configuredOrigin: Nullable.t<string> = %raw(`import.meta.env?.VITE_DASHBOARD_API_ORIGIN`)
 
-let getApiBaseUrl = () => {
-  let origin = switch configuredOrigin->Nullable.toOption {
+let getApiBaseUrl = (): string => {
+  let origin: string = switch configuredOrigin->Nullable.toOption {
   | Some(origin) if origin != "" => origin
   | _ => defaultApiOrigin
   }
-  let origin = origin->String.endsWith("/") ? origin->String.slice(~start=0, ~end=-1) : origin
+  let origin: string =
+    origin->String.endsWith("/") ? origin->String.slice(~start=0, ~end=-1) : origin
   `${origin}/dashboard-api`
 }
 
 // Toute valeur inconnue est consideree comme un arret.
-let parseStatus = value =>
+let parseStatus = (value: string): status =>
   switch value->String.toUpperCase {
   | "CFT" => Comfort
   | "ECO" => Eco
   | _ => Stop
   }
 
-let statusToString = (status: status) => (status :> string)
+let statusToString = (status: status): string => (status :> string)
 
-let nextStatus = status =>
+let nextStatus = (status: status): status =>
   switch status {
   | Stop => Comfort
   | Comfort => Eco
   | Eco => Stop
   }
 
-let statusLabel = status =>
+let statusLabel = (status: status): string =>
   switch status {
   | Comfort => "En chauffe"
   | Eco => "Desactive"
   | Stop => "Arret"
   }
 
-let statusTone = status =>
+let statusTone = (status: status): string =>
   switch status {
   | Comfort => "green"
   | Eco => "yellow"
   | Stop => "red"
   }
 
-let formatElapsed = tsCreate => {
-  let createdAtMs = Date.fromString(tsCreate)->Date.getTime
+let formatElapsed = (tsCreate: string): string => {
+  let createdAtMs: float = Date.fromString(tsCreate)->Date.getTime
   if Float.isNaN(createdAtMs) {
     "--"
   } else {
-    let diffMs = Math.max(0., Date.now() -. createdAtMs)
-    let totalMinutes = Math.floor(diffMs /. 60000.)->Float.toInt
-    let hours = totalMinutes / 60
-    let minutes = mod(totalMinutes, 60)
+    let diffMs: float = Math.max(0., Date.now() -. createdAtMs)
+    let totalMinutes: int = Math.floor(diffMs /. 60000.)->Float.toInt
+    let hours: int = totalMinutes / 60
+    let minutes: int = mod(totalMinutes, 60)
     hours > 0
       ? `${Int.toString(hours)} h ${Int.toString(minutes)} min`
       : `${Int.toString(minutes)} min`
   }
 }
 
-let createPlaceholderRooms = () =>
-  roomDefinitions->Array.map(({id, label}): room => {
+let createPlaceholderRooms = (): array<room> =>
+  roomDefinitions->Array.map(({id, label}: roomDefinition): room => {
     id,
     label,
     temperature: "--",
@@ -99,11 +100,12 @@ let createPlaceholderRooms = () =>
 
 // /index/data renvoie un objet plat de chaines : "<piece>_temperature", "<piece>_status"...
 let decodeRooms = (json: JSON.t): array<room> => {
-  let payload = json->Decode.object("index/data")
-  let text = key => Decode.optionalField(payload, key, "index/data", Decode.string)
+  let payload: dict<JSON.t> = json->Decode.object("index/data")
+  let text = (key: string): option<string> =>
+    Decode.optionalField(payload, key, "index/data", Decode.string)
 
-  roomDefinitions->Array.map(({id, label, targetKey}): room => {
-    let tsCreate = text(`${id}_ts_create`)
+  roomDefinitions->Array.map(({id, label, targetKey}: roomDefinition): room => {
+    let tsCreate: option<string> = text(`${id}_ts_create`)
     {
       id,
       label,
@@ -119,17 +121,23 @@ let decodeRooms = (json: JSON.t): array<room> => {
   })
 }
 
-let fetchDashboardRooms = async apiBaseUrl => {
-  let response = await Http.fetch(`${apiBaseUrl}/index/data`, {cache: "no-store"})
+let fetchDashboardRooms = async (apiBaseUrl: string): array<room> => {
+  let response: Http.response = await Http.fetch(`${apiBaseUrl}/index/data`, {cache: "no-store"})
   if !(response->Http.ok) {
-    throw(Http.HttpError(`dashboard-api /index/data a repondu ${Int.toString(response->Http.status)}`))
+    throw(
+      Http.HttpError(`dashboard-api /index/data a repondu ${Int.toString(response->Http.status)}`),
+    )
   }
   decodeRooms(await response->Http.json)
 }
 
-let spinRadiatorStatus = async (apiBaseUrl, roomId, currentStatus) => {
-  let targetStatus = nextStatus(currentStatus)
-  let response = await Http.fetch(
+let spinRadiatorStatus = async (
+  apiBaseUrl: string,
+  roomId: string,
+  currentStatus: status,
+): status => {
+  let targetStatus: status = nextStatus(currentStatus)
+  let response: Http.response = await Http.fetch(
     `${apiBaseUrl}/index/radiator/${roomId}`,
     {
       method_: "POST",
@@ -156,5 +164,5 @@ let spinRadiatorStatus = async (apiBaseUrl, roomId, currentStatus) => {
   }
 }
 
-let replaceRoomStatus = (rooms: array<room>, roomId, status) =>
-  rooms->Array.map(room => room.id == roomId ? {...room, status} : room)
+let replaceRoomStatus = (rooms: array<room>, roomId: string, status: status): array<room> =>
+  rooms->Array.map((room: room): room => room.id == roomId ? {...room, status} : room)
