@@ -10,13 +10,11 @@ let pendingMatches = (pendingRoomId, roomId) =>
   | None => false
   }
 
-let timelineLegendToneClass = mode =>
-  switch mode {
-  | "CFT" | "CRF" => "timelineLegend__swatch--heat"
-  | "ECO" => "timelineLegend__swatch--eco"
-  | "FRO" => "timelineLegend__swatch--frost"
-  | "STOP" => "timelineLegend__swatch--stop"
-  | _ => "timelineLegend__swatch--neutral"
+let logError = (context, error) =>
+  switch error {
+  | Decode.DecodeError(message) => Console.error(`${context} : reponse inattendue (${message})`)
+  | Http.HttpError(message) => Console.error(`${context} : ${message}`)
+  | _ => Console.error2(context, error)
   }
 
 let defaultTimelineFilters = TimelineHelpers.makeDefaultTimelineFilters()
@@ -41,7 +39,8 @@ let make = () => {
       setIsLoading(_previous => false)
       Promise.resolve()
     })
-    ->Promise.catch(_error => {
+    ->Promise.catch(error => {
+      logError("Chargement des pieces", error)
       setErrorMessage(_previous => Some(readErrorMessage()))
       setIsLoading(_previous => false)
       Promise.resolve()
@@ -63,7 +62,8 @@ let make = () => {
       setTimelineSubmitPending(_previous => false)
       Promise.resolve()
     })
-    ->Promise.catch(_error => {
+    ->Promise.catch(error => {
+      logError("Chargement de la timeline", error)
       setTimelineError(_previous => Some("Impossible de charger l'historique de temperature."))
       setTimelineLoading(_previous => false)
       setTimelineSubmitPending(_previous => false)
@@ -75,9 +75,9 @@ let make = () => {
   React.useEffect0(() => {
     loadDashboard()
     loadTimeline(
-      ~room=TimelineHelpers.room(defaultTimelineFilters),
-      ~startDateTime=TimelineHelpers.startDateTime(defaultTimelineFilters),
-      ~endDateTime=TimelineHelpers.endDateTime(defaultTimelineFilters),
+      ~room=defaultTimelineFilters.room,
+      ~startDateTime=defaultTimelineFilters.startDateTime,
+      ~endDateTime=defaultTimelineFilters.endDateTime,
       ~showButtonLoading=false,
     )
 
@@ -88,11 +88,11 @@ let make = () => {
     Some(() => clearInterval(intervalId))
   })
 
-  let applyTimelineFilters = filters => {
+  let applyTimelineFilters = (filters: TimelineHelpers.filters) => {
     loadTimeline(
-      ~room=TimelineHelpers.room(filters),
-      ~startDateTime=TimelineHelpers.startDateTime(filters),
-      ~endDateTime=TimelineHelpers.endDateTime(filters),
+      ~room=filters.room,
+      ~startDateTime=filters.startDateTime,
+      ~endDateTime=filters.endDateTime,
       ~showButtonLoading=true,
     )
   }
@@ -107,7 +107,8 @@ let make = () => {
       setErrorMessage(_previous => None)
       Promise.resolve()
     })
-    ->Promise.catch(_error => {
+    ->Promise.catch(error => {
+      logError("Changement de mode", error)
       setPendingRoomId(_previous => None)
       setErrorMessage(_previous => Some(readErrorMessage()))
       Promise.resolve()
@@ -118,13 +119,13 @@ let make = () => {
   let roomCards =
     rooms
     ->Array.map(room => {
-      let roomId = DashboardApi.id(room)
-      let status = DashboardApi.status(room)
+      let roomId = room.id
+      let status = room.status
       let statusTone = DashboardApi.statusTone(status)
       let displayedElapsed =
-        switch DashboardApi.tsCreate(room)->Nullable.toOption {
+        switch room.tsCreate {
         | Some(tsCreate) => DashboardApi.formatElapsed(tsCreate)
-        | None => DashboardApi.elapsedLabel(room)
+        | None => room.elapsedLabel
         }
       let isPending = pendingMatches(pendingRoomId, roomId)
       let actionLabel = isPending ? "Mise a jour..." : "Changer le mode"
@@ -132,10 +133,10 @@ let make = () => {
       <article key=roomId className="roomCard">
         <div className="roomCard__body">
           <div>
-            <p className="roomCard__label">{room->DashboardApi.label->React.string}</p>
+            <p className="roomCard__label">{room.label->React.string}</p>
             <div className="roomCard__temperatureLine">
               <span className="roomCard__temperature">
-                {room->DashboardApi.temperature->React.string}
+                {room.temperature->React.string}
               </span>
               <span className="roomCard__unit">{"°C"->React.string}</span>
             </div>
@@ -156,7 +157,7 @@ let make = () => {
           <div>
             <p className="roomCard__targetLabel">{"Temperature cible"->React.string}</p>
             <p className="roomCard__targetValue">
-              {room->DashboardApi.targetTemperature->React.string}
+              {room.targetTemperature->React.string}
               <span className="roomCard__unit roomCard__unit--small">{"°C"->React.string}</span>
             </p>
           </div>
@@ -203,7 +204,7 @@ let make = () => {
               <span>{"Piece"->React.string}</span>
               <select
                 name="room"
-                defaultValue={TimelineHelpers.room(defaultTimelineFilters)}>
+                defaultValue={defaultTimelineFilters.room}>
                 <option value="bureau">{"Bureau"->React.string}</option>
                 <option value="chambre">{"Chambre"->React.string}</option>
                 <option value="salon">{"Salon"->React.string}</option>
@@ -217,7 +218,7 @@ let make = () => {
                 name="startDateTime"
                 type_="datetime-local"
                 step=60.
-                defaultValue={TimelineHelpers.startDateTime(defaultTimelineFilters)}
+                defaultValue={defaultTimelineFilters.startDateTime}
               />
             </label>
 
@@ -227,7 +228,7 @@ let make = () => {
                 name="endDateTime"
                 type_="datetime-local"
                 step=60.
-                defaultValue={TimelineHelpers.endDateTime(defaultTimelineFilters)}
+                defaultValue={defaultTimelineFilters.endDateTime}
               />
             </label>
 
@@ -242,21 +243,20 @@ let make = () => {
         <div className="timelineCard__panel">
           <div className="timelineMeta">
             <div>
-              <h3>{viewModel->TimelineHelpers.title->React.string}</h3>
-              <p>{viewModel->TimelineHelpers.subtitle->React.string}</p>
+              <h3>{viewModel.title->React.string}</h3>
+              <p>{viewModel.subtitle->React.string}</p>
             </div>
             <div className="timelineLegend">
-              {viewModel
-               ->TimelineHelpers.legend
+              {viewModel.legend
                ->Array.map(item =>
-                 <span key={item->TimelineHelpers.mode} className="timelineLegend__item">
+                 <span key={item.mode} className="timelineLegend__item">
                     <span
                      className={
                        "timelineLegend__swatch "
-                       ++ timelineLegendToneClass(item->TimelineHelpers.mode)
+                       ++ TimelineHelpers.legendClassForTone(item.tone)
                      }
                    />
-                   <span>{item->TimelineHelpers.mode->React.string}</span>
+                   <span>{item.mode->React.string}</span>
                  </span>
                )
                ->React.array}
@@ -266,15 +266,15 @@ let make = () => {
           <p className="timelineStatus">
             {switch timelineError {
             | Some(message) => message->React.string
-            | None => viewModel->TimelineHelpers.status->React.string
+            | None => viewModel.status->React.string
             }}
           </p>
 
           <div className="timelineHost">
-            {switch viewModel->TimelineHelpers.chart->Nullable.toOption {
+            {switch viewModel.chart {
             | None =>
               <div className="timelineEmpty">
-                {switch viewModel->TimelineHelpers.emptyMessage->Nullable.toOption {
+                {switch viewModel.emptyMessage {
                 | Some(message) => message->React.string
                 | None => "Aucune mesure disponible."->React.string
                 }}
@@ -282,7 +282,7 @@ let make = () => {
             | Some(chartModel) =>
               <svg
                 className="chartSvg"
-                viewBox={chartModel->TimelineHelpers.viewBox}
+                viewBox={chartModel.viewBox}
                 role="img"
                 ariaLabel="Temperature chart">
                 <defs>
@@ -301,83 +301,80 @@ let make = () => {
                   fill="rgba(10, 14, 18, 0.18)"
                 />
 
-                {chartModel
-                 ->TimelineHelpers.rects
+                {chartModel.rects
                  ->Array.mapWithIndex((item, index) =>
                    <rect
                      key={"rect-" ++ Int.toString(index)}
-                     x={item->TimelineHelpers.rectX->Float.toString}
-                     y={item->TimelineHelpers.rectY->Float.toString}
-                     width={item->TimelineHelpers.rectWidth->Float.toString}
-                     height={item->TimelineHelpers.rectHeight->Float.toString}
-                     fill={item->TimelineHelpers.fill}
+                     x={item.x->Float.toString}
+                     y={item.y->Float.toString}
+                     width={item.width->Float.toString}
+                     height={item.height->Float.toString}
+                     fill={item.fill}
                    />
                  )
                  ->React.array}
 
-                {chartModel
-                 ->TimelineHelpers.yGuides
+                {chartModel.yGuides
                  ->Array.mapWithIndex((guide, index) =>
                    <React.Fragment key={"yg-" ++ Int.toString(index)}>
                      <line
-                       x1={guide->TimelineHelpers.lineX1->Float.toString}
-                       y1={guide->TimelineHelpers.lineY1->Float.toString}
-                       x2={guide->TimelineHelpers.lineX2->Float.toString}
-                       y2={guide->TimelineHelpers.lineY2->Float.toString}
+                       x1={guide.lineX1->Float.toString}
+                       y1={guide.lineY1->Float.toString}
+                       x2={guide.lineX2->Float.toString}
+                       y2={guide.lineY2->Float.toString}
                        stroke="rgba(245, 237, 226, 0.14)"
                        strokeWidth="1"
                      />
                      <text
-                       x={guide->TimelineHelpers.labelX->Float.toString}
-                       y={guide->TimelineHelpers.labelY->Float.toString}
+                       x={guide.labelX->Float.toString}
+                       y={guide.labelY->Float.toString}
                        className="gridLabel"
-                       textAnchor={guide->TimelineHelpers.textAnchor}>
-                       {guide->TimelineHelpers.labelText->React.string}
+                       textAnchor={guide.textAnchor}>
+                       {guide.text->React.string}
                      </text>
                    </React.Fragment>
                  )
                  ->React.array}
 
-                {chartModel
-                 ->TimelineHelpers.xGuides
+                {chartModel.xGuides
                  ->Array.mapWithIndex((guide, index) =>
                    <React.Fragment key={"xg-" ++ Int.toString(index)}>
                      <line
-                       x1={guide->TimelineHelpers.lineX1->Float.toString}
-                       y1={guide->TimelineHelpers.lineY1->Float.toString}
-                       x2={guide->TimelineHelpers.lineX2->Float.toString}
-                       y2={guide->TimelineHelpers.lineY2->Float.toString}
+                       x1={guide.lineX1->Float.toString}
+                       y1={guide.lineY1->Float.toString}
+                       x2={guide.lineX2->Float.toString}
+                       y2={guide.lineY2->Float.toString}
                        stroke="rgba(245, 237, 226, 0.14)"
                        strokeWidth="1"
                      />
                      <text
-                       x={guide->TimelineHelpers.labelX->Float.toString}
-                       y={guide->TimelineHelpers.labelY->Float.toString}
+                       x={guide.labelX->Float.toString}
+                       y={guide.labelY->Float.toString}
                        className="tickLabel"
-                       textAnchor={guide->TimelineHelpers.textAnchor}>
-                       {guide->TimelineHelpers.labelText->React.string}
+                       textAnchor={guide.textAnchor}>
+                       {guide.text->React.string}
                      </text>
                    </React.Fragment>
                  )
                  ->React.array}
 
                 <line
-                  x1={chartModel->TimelineHelpers.axisLeftX->Float.toString}
-                  y1={chartModel->TimelineHelpers.axisBottomY->Float.toString}
-                  x2={chartModel->TimelineHelpers.axisRightX->Float.toString}
-                  y2={chartModel->TimelineHelpers.axisBottomY->Float.toString}
+                  x1={chartModel.axisLeftX->Float.toString}
+                  y1={chartModel.axisBottomY->Float.toString}
+                  x2={chartModel.axisRightX->Float.toString}
+                  y2={chartModel.axisBottomY->Float.toString}
                   stroke="rgba(247, 241, 232, 0.36)"
                 />
                 <line
-                  x1={chartModel->TimelineHelpers.axisLeftX->Float.toString}
-                  y1={chartModel->TimelineHelpers.axisTopY->Float.toString}
-                  x2={chartModel->TimelineHelpers.axisLeftX->Float.toString}
-                  y2={chartModel->TimelineHelpers.axisBottomY->Float.toString}
+                  x1={chartModel.axisLeftX->Float.toString}
+                  y1={chartModel.axisTopY->Float.toString}
+                  x2={chartModel.axisLeftX->Float.toString}
+                  y2={chartModel.axisBottomY->Float.toString}
                   stroke="rgba(247, 241, 232, 0.36)"
                 />
 
                 <path
-                  d={chartModel->TimelineHelpers.linePath}
+                  d={chartModel.linePath}
                   fill="none"
                   stroke="url(#lineGlow)"
                   strokeWidth="4"
@@ -385,13 +382,12 @@ let make = () => {
                   strokeLinecap="round"
                 />
 
-                {chartModel
-                 ->TimelineHelpers.points
+                {chartModel.points
                  ->Array.mapWithIndex((point, index) =>
                    <circle
                      key={"pt-" ++ Int.toString(index)}
-                     cx={point->TimelineHelpers.cx->Float.toString}
-                     cy={point->TimelineHelpers.cy->Float.toString}
+                     cx={point.cx->Float.toString}
+                     cy={point.cy->Float.toString}
                      r="4"
                      fill="#fff6ec"
                      stroke="#d36744"
@@ -401,31 +397,30 @@ let make = () => {
                  ->React.array}
 
                 <text
-                  x={chartModel->TimelineHelpers.axisLabelXPosX->Float.toString}
-                  y={chartModel->TimelineHelpers.axisLabelXPosY->Float.toString}
+                  x={chartModel.axisLabelXPosX->Float.toString}
+                  y={chartModel.axisLabelXPosY->Float.toString}
                   className="axisLabel"
                   textAnchor="middle">
-                  {chartModel->TimelineHelpers.axisLabelX->React.string}
+                  {chartModel.axisLabelX->React.string}
                 </text>
                 <text
-                  x={chartModel->TimelineHelpers.axisLabelYPosX->Float.toString}
-                  y={chartModel->TimelineHelpers.axisLabelYPosY->Float.toString}
+                  x={chartModel.axisLabelYPosX->Float.toString}
+                  y={chartModel.axisLabelYPosY->Float.toString}
                   className="axisLabel"
-                  transform={chartModel->TimelineHelpers.axisLabelYRotate}
+                  transform={chartModel.axisLabelYRotate}
                   textAnchor="middle">
-                  {chartModel->TimelineHelpers.axisLabelY->React.string}
+                  {chartModel.axisLabelY->React.string}
                 </text>
               </svg>
             }}
           </div>
 
           <div className="timelineStats">
-            {viewModel
-             ->TimelineHelpers.stats
+            {viewModel.stats
              ->Array.map(item =>
-               <div key={item->TimelineHelpers.statLabel} className="timelineStatCard">
-                 <span>{item->TimelineHelpers.statLabel->React.string}</span>
-                 <strong>{item->TimelineHelpers.statValue->React.string}</strong>
+               <div key={item.label} className="timelineStatCard">
+                 <span>{item.label->React.string}</span>
+                 <strong>{item.value->React.string}</strong>
                </div>
              )
              ->React.array}
