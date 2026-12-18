@@ -295,8 +295,8 @@ impl HeatzyClient {
 
 /// Extract `attr.mode` from a Heatzy `devdata/{did}/latest` response.
 ///
-/// Depending on the device generation, the mode is a number (0..3), a short code
-/// (`cft`, `eco`, `fro`, `stop`) or a Chinese label (Pilote v1).
+/// Depending on the device generation, the mode is a number (0..3) or a short code
+/// (`cft`, `eco`, `fro`, `stop`).
 /// Pilote v4 (`Pilote_Soc_C3`) also reports `cft1` / `cft2` (comfort minus 1 / 2 °C):
 /// the radiator heats, so they are read as CFT.
 fn parse_device_data_mode(body: &str) -> anyhow::Result<RadiatorMode> {
@@ -318,10 +318,10 @@ fn parse_device_data_mode(body: &str) -> anyhow::Result<RadiatorMode> {
     }
 
     match mode.as_str().map(|m| m.trim().to_lowercase()).as_deref() {
-        Some("cft" | "cft1" | "cft2" | "舒适") => Ok(RadiatorMode::CFT),
-        Some("eco" | "经济") => Ok(RadiatorMode::ECO),
-        Some("fro" | "解冻") => Ok(RadiatorMode::FRO),
-        Some("stop" | "停止") => Ok(RadiatorMode::STOP),
+        Some("cft" | "cft1" | "cft2") => Ok(RadiatorMode::CFT),
+        Some("eco") => Ok(RadiatorMode::ECO),
+        Some("fro") => Ok(RadiatorMode::FRO),
+        Some("stop") => Ok(RadiatorMode::STOP),
         _ => Err(anyhow!("Unknown Heatzy mode [{}]", mode)),
     }
 }
@@ -379,8 +379,6 @@ mod tests {
         assert_eq!(parse("ECO").unwrap(), RadiatorMode::ECO);
         assert_eq!(parse("fro").unwrap(), RadiatorMode::FRO);
         assert_eq!(parse("stop").unwrap(), RadiatorMode::STOP);
-        assert_eq!(parse("舒适").unwrap(), RadiatorMode::CFT);
-        assert_eq!(parse("停止").unwrap(), RadiatorMode::STOP);
         assert!(parse("boost").is_err());
     }
 
