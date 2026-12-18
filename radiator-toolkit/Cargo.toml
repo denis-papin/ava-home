@@ -11,3 +11,6 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 ava-toolkit = { path = "../ava-toolkit" }
+
+[dev-dependencies]
+tokio = { workspace = true }
