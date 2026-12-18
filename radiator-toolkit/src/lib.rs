@@ -297,6 +297,8 @@ impl HeatzyClient {
 ///
 /// Depending on the device generation, the mode is a number (0..3), a short code
 /// (`cft`, `eco`, `fro`, `stop`) or a Chinese label (Pilote v1).
+/// Pilote v4 (`Pilote_Soc_C3`) also reports `cft1` / `cft2` (comfort minus 1 / 2 °C):
+/// the radiator heats, so they are read as CFT.
 fn parse_device_data_mode(body: &str) -> anyhow::Result<RadiatorMode> {
     let data: serde_json::Value = serde_json::from_str(body)
         .map_err(|e| anyhow!("Invalid Heatzy device data: {}", e))?;
@@ -316,7 +318,7 @@ fn parse_device_data_mode(body: &str) -> anyhow::Result<RadiatorMode> {
     }
 
     match mode.as_str().map(|m| m.trim().to_lowercase()).as_deref() {
-        Some("cft" | "舒适") => Ok(RadiatorMode::CFT),
+        Some("cft" | "cft1" | "cft2" | "舒适") => Ok(RadiatorMode::CFT),
         Some("eco" | "经济") => Ok(RadiatorMode::ECO),
         Some("fro" | "解冻") => Ok(RadiatorMode::FRO),
         Some("stop" | "停止") => Ok(RadiatorMode::STOP),
@@ -372,6 +374,8 @@ mod tests {
     fn device_data_mode_supports_text_codes() {
         let parse = |m: &str| parse_device_data_mode(&format!(r#"{{"attr":{{"mode":"{m}"}}}}"#));
         assert_eq!(parse("cft").unwrap(), RadiatorMode::CFT);
+        assert_eq!(parse("cft1").unwrap(), RadiatorMode::CFT);
+        assert_eq!(parse("cft2").unwrap(), RadiatorMode::CFT);
         assert_eq!(parse("ECO").unwrap(), RadiatorMode::ECO);
         assert_eq!(parse("fro").unwrap(), RadiatorMode::FRO);
         assert_eq!(parse("stop").unwrap(), RadiatorMode::STOP);
