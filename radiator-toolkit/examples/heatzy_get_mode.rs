@@ -36,11 +36,18 @@ async fn main() {
         if raw {
             match client.get_device_data(did).await {
                 Ok(body) => {
-                    let attr = serde_json::from_str::<serde_json::Value>(&body)
-                        .ok()
-                        .and_then(|v| v.get("attr").cloned())
+                    let json = serde_json::from_str::<serde_json::Value>(&body).ok();
+                    let updated_at = json
+                        .as_ref()
+                        .and_then(|v| v.get("updated_at"))
+                        .map(|u| u.to_string())
+                        .unwrap_or_else(|| "<absent>".to_string());
+                    let attr = json
+                        .as_ref()
+                        .and_then(|v| v.get("attr"))
                         .map(|a| a.to_string())
                         .unwrap_or_else(|| body.replace(did.as_str(), &masked_did(did)));
+                    println!("{} updated_at = {}", masked_did(did), updated_at);
                     println!("{} attr = {}", masked_did(did), attr);
                 }
                 Err(e) => println!("{} raw -> ERROR {}", masked_did(did), e),
