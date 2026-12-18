@@ -2,7 +2,9 @@
 //! It never sends a command to the radiator.
 //!
 //! HEATZY_APP_ID=... HEATZY_USERNAME=... HEATZY_PASSWORD=... [HEATZY_TOKEN=...] \
-//!   cargo run -p radiator-toolkit --example heatzy_get_mode -- <did> [<did> ...]
+//!   cargo run -p radiator-toolkit --example heatzy_get_mode -- [--raw] <did> [<did> ...]
+//!
+//! With --raw, also print the `attr` object returned by Heatzy (the device ID is masked).
 
 use std::env;
 use std::sync::{Arc, RwLock};
@@ -12,7 +14,9 @@ use radiator_toolkit::{masked_did, HeatzyClient};
 #[tokio::main]
 async fn main() {
     let var = |name: &str| env::var(name).unwrap_or_else(|_| panic!("Missing env var {name}"));
-    let dids: Vec<String> = env::args().skip(1).collect();
+    let args: Vec<String> = env::args().skip(1).collect();
+    let raw = args.iter().any(|a| a == "--raw");
+    let dids: Vec<String> = args.into_iter().filter(|a| a != "--raw").collect();
     if dids.is_empty() {
         eprintln!("Usage: heatzy_get_mode <did> [<did> ...]");
         std::process::exit(2);
@@ -29,6 +33,19 @@ async fn main() {
 
     let mut failed = false;
     for did in &dids {
+        if raw {
+            match client.get_device_data(did).await {
+                Ok(body) => {
+                    let attr = serde_json::from_str::<serde_json::Value>(&body)
+                        .ok()
+                        .and_then(|v| v.get("attr").cloned())
+                        .map(|a| a.to_string())
+                        .unwrap_or_else(|| body.replace(did.as_str(), &masked_did(did)));
+                    println!("{} attr = {}", masked_did(did), attr);
+                }
+                Err(e) => println!("{} raw -> ERROR {}", masked_did(did), e),
+            }
+        }
         match client.get_mode(did).await {
             Ok(mode) => println!("{} -> {:?}", masked_did(did), mode),
             Err(e) => {

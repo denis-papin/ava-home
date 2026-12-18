@@ -83,6 +83,12 @@ impl HeatzyClient {
 
     /// Read the mode currently applied on the radiator, as reported by Heatzy.
     pub async fn get_mode(&self, did: &str) -> anyhow::Result<RadiatorMode> {
+        let body = self.get_device_data(did).await?;
+        parse_device_data_mode(&body)
+    }
+
+    /// Raw JSON body of `GET /app/devdata/{did}/latest` (for diagnostics).
+    pub async fn get_device_data(&self, did: &str) -> anyhow::Result<String> {
         let current_token = self.current_token()?;
 
         let body = match self.get_latest_data_with_token(&current_token, did).await {
@@ -101,7 +107,7 @@ impl HeatzyClient {
             Err(e) => return Err(anyhow!("Heatzy error: {}", e)),
         };
 
-        parse_device_data_mode(&body)
+        Ok(body)
     }
 
     /// Log in again and store the new token in the shared state.
