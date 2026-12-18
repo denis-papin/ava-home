@@ -65,7 +65,7 @@ impl HeatzyClient {
             .await
         {
             Ok(()) => Ok(()),
-            Err(HeatzyCallError::HttpStatus { status, body }) if status.is_client_error() => {
+            Err(HeatzyCallError::HttpStatus { status, body }) if should_relogin(status, &body) => {
                 info!("🔄 Reconnecting to Heatzy to refresh token");
                 info!(
                     "Heatzy token rejected with status {} and body [{}], trying login before retrying command",
@@ -93,7 +93,7 @@ impl HeatzyClient {
 
         let body = match self.get_latest_data_with_token(&current_token, did).await {
             Ok(body) => body,
-            Err(HeatzyCallError::HttpStatus { status, body }) if status.is_client_error() => {
+            Err(HeatzyCallError::HttpStatus { status, body }) if should_relogin(status, &body) => {
                 info!("🔄 Reconnecting to Heatzy to refresh token");
                 info!(
                     "Heatzy token rejected with status {} and body [{}], trying login before reading mode",
@@ -326,6 +326,25 @@ fn parse_device_data_mode(body: &str) -> anyhow::Result<RadiatorMode> {
     }
 }
 
+/// Gizwits `error_code` returned when the device is not connected to the cloud.
+const GIZWITS_DEVICE_OFFLINE: u64 = 9042;
+
+/// Read the Gizwits `error_code` from an error response body, if any.
+fn gizwits_error_code(body: &str) -> Option<u64> {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()?
+        .get("error_code")?
+        .as_u64()
+}
+
+/// True when a 4xx answer may come from an expired token, so a relogin is worth trying.
+///
+/// A device that is offline also answers 4xx (400, `error_code` 9042): the token is
+/// fine there, and a relogin would only replay a command that fails the same way.
+fn should_relogin(status: reqwest::StatusCode, body: &str) -> bool {
+    status.is_client_error() && gizwits_error_code(body) != Some(GIZWITS_DEVICE_OFFLINE)
+}
+
 enum HeatzyCallError {
     Request(reqwest::Error),
     HttpStatus {
@@ -357,8 +376,24 @@ impl std::fmt::Display for HeatzyCallError {
 
 #[cfg(test)]
 mod tests {
-    use super::{masked_did, parse_device_data_mode};
+    use super::{masked_did, parse_device_data_mode, should_relogin};
     use ava_toolkit::device_message::RadiatorMode;
+    use reqwest::StatusCode;
+
+    #[test]
+    fn offline_device_does_not_trigger_relogin() {
+        let body = r#"{"error_message":"device offline!","error_code":9042,"detail_message":null}"#;
+        assert!(!should_relogin(StatusCode::BAD_REQUEST, body));
+    }
+
+    #[test]
+    fn other_client_errors_trigger_relogin() {
+        let body = r#"{"error_message":"token invalid!","error_code":9004}"#;
+        assert!(should_relogin(StatusCode::BAD_REQUEST, body));
+        assert!(should_relogin(StatusCode::UNAUTHORIZED, ""));
+        assert!(should_relogin(StatusCode::FORBIDDEN, "<html>not json</html>"));
+        assert!(!should_relogin(StatusCode::INTERNAL_SERVER_ERROR, ""));
+    }
 
     #[test]
     fn device_data_mode_supports_numeric_codes() {

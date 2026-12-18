@@ -324,14 +324,19 @@ pub async fn update_radiator(
                     mode_as_str(next_mode)
                 );
 
-                apply_radiator_mode_change(&client, &state, radiator, next_mode)
-                    .await
-                    .map_err(err_fwd!(
-                        "💣 Cannot set radiator {} to mode [{}]",
+                // One unreachable radiator (e.g. offline on Heatzy) must not stop the
+                // others: log it, keep its persisted state, and move on.
+                if let Err(e) =
+                    apply_radiator_mode_change(&client, &state, radiator, next_mode).await
+                {
+                    log_error!(
+                        "💣 Cannot set radiator {} to mode [{}], skip it: {}",
                         radiator.radiator,
-                        mode_as_str(next_mode)
-                    ))
-                    .map_err(internal_error)?;
+                        mode_as_str(next_mode),
+                        e
+                    );
+                    continue;
+                }
 
                 updated_radiators.push(UpdatedRadiator {
                     radiator: radiator.radiator.to_string(),
