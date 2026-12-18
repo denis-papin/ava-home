@@ -78,6 +78,8 @@ Provides HTTP endpoints for radiator control:
 
 It talks to Heatzy through `radiator-toolkit`, avoids unnecessary commands when the persisted state is already correct, and records state changes after successful updates.
 
+Before deciding that no command is needed, `radiator-api` reads the real mode of a radiator on Heatzy at most once per `heatzy.sync.interval.secs` (optional, default `3600`). If the mode was changed outside AVA, the real mode is written into `device_state_history` and used for the decision. If Heatzy cannot be read, the persisted mode is used and the check is retried on the next call.
+
 Set the optional `log.file` property for `radiator-api` in the AVA cluster profile to append the console logs to a file. The service creates the parent directory at startup. Both outputs include the same per-request tracking ID. The file rolls after 10 MiB and keeps the five most recent archives, numbered from `.1` (newest) to `.5`.
 
 ### `dashboard-api`

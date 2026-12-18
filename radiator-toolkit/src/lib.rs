@@ -71,22 +71,91 @@ impl HeatzyClient {
                     "Heatzy token rejected with status {} and body [{}], trying login before retrying command",
                     status, body
                 );
-                let refreshed_token = self.login().await?;
-
-                {
-                    let mut guard = self
-                        .token
-                        .write()
-                        .map_err(|_| anyhow!("Cannot update Heatzy token"))?;
-                    *guard = refreshed_token.clone();
-                }
-                info!("Heatzy token refreshed in memory");
+                let refreshed_token = self.refresh_token().await?;
 
                 self.set_mode_with_token(&refreshed_token, did, mode)
                     .await
                     .map_err(|e| anyhow!("Heatzy error after relogin: {}", e))
             }
             Err(e) => Err(anyhow!("Heatzy error: {}", e)),
+        }
+    }
+
+    /// Read the mode currently applied on the radiator, as reported by Heatzy.
+    pub async fn get_mode(&self, did: &str) -> anyhow::Result<RadiatorMode> {
+        let current_token = self.current_token()?;
+
+        let body = match self.get_latest_data_with_token(&current_token, did).await {
+            Ok(body) => body,
+            Err(HeatzyCallError::HttpStatus { status, body }) if status.is_client_error() => {
+                info!("🔄 Reconnecting to Heatzy to refresh token");
+                info!(
+                    "Heatzy token rejected with status {} and body [{}], trying login before reading mode",
+                    status, body
+                );
+                let refreshed_token = self.refresh_token().await?;
+                self.get_latest_data_with_token(&refreshed_token, did)
+                    .await
+                    .map_err(|e| anyhow!("Heatzy error after relogin: {}", e))?
+            }
+            Err(e) => return Err(anyhow!("Heatzy error: {}", e)),
+        };
+
+        parse_device_data_mode(&body)
+    }
+
+    /// Log in again and store the new token in the shared state.
+    async fn refresh_token(&self) -> anyhow::Result<String> {
+        let refreshed_token = self.login().await?;
+        {
+            let mut guard = self
+                .token
+                .write()
+                .map_err(|_| anyhow!("Cannot update Heatzy token"))?;
+            *guard = refreshed_token.clone();
+        }
+        info!("Heatzy token refreshed in memory");
+        Ok(refreshed_token)
+    }
+
+    async fn get_latest_data_with_token(
+        &self,
+        heatzy_token: &str,
+        did: &str,
+    ) -> Result<String, HeatzyCallError> {
+        let url = format!("https://euapi.gizwits.com/app/devdata/{}/latest", did);
+
+        let mut custom_header = header::HeaderMap::new();
+        custom_header.insert(
+            header::USER_AGENT,
+            header::HeaderValue::from_static("reqwest"),
+        );
+        custom_header.insert(
+            "X-Gizwits-Application-Id",
+            self.application_id.parse().unwrap(),
+        );
+        custom_header.insert("X-Gizwits-User-token", heatzy_token.parse().unwrap());
+
+        let client = heatzy_http_client().map_err(HeatzyCallError::Request)?;
+        let response = client
+            .get(url)
+            .headers(custom_header)
+            .send()
+            .await
+            .map_err(|err| HeatzyCallError::Request(err.without_url()))?;
+
+        let status = response.status();
+        let body = response
+            .text()
+            .await
+            .unwrap_or_else(|_| "<unreadable response body>".to_string());
+        if status.is_success() {
+            Ok(body)
+        } else {
+            Err(HeatzyCallError::HttpStatus {
+                status,
+                body: body.trim().replace(did, &masked_did(did)),
+            })
         }
     }
 
@@ -218,6 +287,37 @@ impl HeatzyClient {
     }
 }
 
+/// Extract `attr.mode` from a Heatzy `devdata/{did}/latest` response.
+///
+/// Depending on the device generation, the mode is a number (0..3), a short code
+/// (`cft`, `eco`, `fro`, `stop`) or a Chinese label (Pilote v1).
+fn parse_device_data_mode(body: &str) -> anyhow::Result<RadiatorMode> {
+    let data: serde_json::Value = serde_json::from_str(body)
+        .map_err(|e| anyhow!("Invalid Heatzy device data: {}", e))?;
+    let mode = data
+        .get("attr")
+        .and_then(|attr| attr.get("mode"))
+        .ok_or_else(|| anyhow!("Missing attr.mode in Heatzy device data"))?;
+
+    if let Some(code) = mode.as_u64() {
+        return match code {
+            0 => Ok(RadiatorMode::CFT),
+            1 => Ok(RadiatorMode::ECO),
+            2 => Ok(RadiatorMode::FRO),
+            3 => Ok(RadiatorMode::STOP),
+            _ => Err(anyhow!("Unknown Heatzy mode [{}]", code)),
+        };
+    }
+
+    match mode.as_str().map(|m| m.trim().to_lowercase()).as_deref() {
+        Some("cft" | "舒适") => Ok(RadiatorMode::CFT),
+        Some("eco" | "经济") => Ok(RadiatorMode::ECO),
+        Some("fro" | "解冻") => Ok(RadiatorMode::FRO),
+        Some("stop" | "停止") => Ok(RadiatorMode::STOP),
+        _ => Err(anyhow!("Unknown Heatzy mode [{}]", mode)),
+    }
+}
+
 enum HeatzyCallError {
     Request(reqwest::Error),
     HttpStatus {
@@ -249,7 +349,36 @@ impl std::fmt::Display for HeatzyCallError {
 
 #[cfg(test)]
 mod tests {
-    use super::masked_did;
+    use super::{masked_did, parse_device_data_mode};
+    use ava_toolkit::device_message::RadiatorMode;
+
+    #[test]
+    fn device_data_mode_supports_numeric_codes() {
+        let parse = |m: u64| parse_device_data_mode(&format!(r#"{{"attr":{{"mode":{m}}}}}"#));
+        assert_eq!(parse(0).unwrap(), RadiatorMode::CFT);
+        assert_eq!(parse(1).unwrap(), RadiatorMode::ECO);
+        assert_eq!(parse(2).unwrap(), RadiatorMode::FRO);
+        assert_eq!(parse(3).unwrap(), RadiatorMode::STOP);
+        assert!(parse(7).is_err());
+    }
+
+    #[test]
+    fn device_data_mode_supports_text_codes() {
+        let parse = |m: &str| parse_device_data_mode(&format!(r#"{{"attr":{{"mode":"{m}"}}}}"#));
+        assert_eq!(parse("cft").unwrap(), RadiatorMode::CFT);
+        assert_eq!(parse("ECO").unwrap(), RadiatorMode::ECO);
+        assert_eq!(parse("fro").unwrap(), RadiatorMode::FRO);
+        assert_eq!(parse("stop").unwrap(), RadiatorMode::STOP);
+        assert_eq!(parse("舒适").unwrap(), RadiatorMode::CFT);
+        assert_eq!(parse("停止").unwrap(), RadiatorMode::STOP);
+        assert!(parse("boost").is_err());
+    }
+
+    #[test]
+    fn device_data_mode_rejects_missing_mode() {
+        assert!(parse_device_data_mode(r#"{"attr":{}}"#).is_err());
+        assert!(parse_device_data_mode("not json").is_err());
+    }
 
     #[test]
     fn logs_only_show_a_suffix_for_long_device_ids() {

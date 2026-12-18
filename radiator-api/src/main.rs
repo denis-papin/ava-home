@@ -9,8 +9,10 @@ use axum::Router;
 use common_config::conf_reader::{read_config, read_env};
 use common_config::properties::{get_prop_pg_connect_string, get_prop_value, set_prop_values};
 use commons_error::*;
-use log::{error, info};
-use std::sync::{Arc, RwLock};
+use log::{error, info, warn};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
 use tower_http::cors::{Any, CorsLayer};
 
 mod api;
@@ -60,6 +62,8 @@ async fn main() {
         heatzy_token: Arc::new(RwLock::new(read_props_or_die("heatzy.token"))),
         heatzy_username: read_props_or_die("heatzy.username"),
         heatzy_password: read_props_or_die("heatzy.password"),
+        heatzy_last_sync: Arc::new(Mutex::new(HashMap::new())),
+        heatzy_sync_interval: Duration::from_secs(heatzy_sync_interval_secs()),
     };
 
     let cors = CorsLayer::new()
@@ -79,6 +83,22 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
     info!("radiator-api listening on {}", addr);
     axum::serve(listener, app).await.unwrap();
+}
+
+/// Delay between two reads of a radiator's real mode on Heatzy (default: one hour).
+fn heatzy_sync_interval_secs() -> u64 {
+    const DEFAULT_SECS: u64 = 3600;
+    match get_prop_value("heatzy.sync.interval.secs") {
+        Ok(value) => value.trim().parse().unwrap_or_else(|_| {
+            log_warn!(
+                "⚠️ Invalid heatzy.sync.interval.secs [{}], using {}s",
+                value,
+                DEFAULT_SECS
+            );
+            DEFAULT_SECS
+        }),
+        Err(_) => DEFAULT_SECS,
+    }
 }
 
 fn read_props_or_die(property_name: &str) -> String {

@@ -1,5 +1,6 @@
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use anyhow::anyhow;
 use ava_toolkit::device_message::RadiatorMode;
@@ -92,6 +93,10 @@ pub struct AppState {
     pub heatzy_token: Arc<RwLock<String>>,
     pub heatzy_username: String,
     pub heatzy_password: String,
+    /// Last time the real mode of each radiator was read from Heatzy.
+    pub heatzy_last_sync: Arc<Mutex<HashMap<&'static str, Instant>>>,
+    /// Minimum delay between two reads of the real mode of the same radiator.
+    pub heatzy_sync_interval: Duration,
 }
 
 /// Payload expected by POST /update-radiator.
@@ -172,7 +177,15 @@ pub async fn set_radiator_mode(
         .map_err(err_fwd!("💣 Cannot load the latest radiator states"))
         .map_err(internal_error)?;
 
-    if current_states.get(radiator.radiator) == Some(&requested_mode) {
+    let current_mode = resolve_current_mode(
+        &client,
+        &state,
+        radiator,
+        current_states.get(radiator.radiator).copied(),
+    )
+    .await;
+
+    if current_mode == Some(requested_mode) {
         info!(
             "\t✅ Radiator {} already in direct mode [{}], no update needed",
             radiator.radiator,
@@ -255,8 +268,9 @@ pub async fn update_radiator(
             radiator.radiator
         );
 
-        let current_mode = current_states
-            .get(radiator.radiator)
+        let db_mode = current_states.get(radiator.radiator).copied();
+        let current_mode = resolve_current_mode(&client, &state, radiator, db_mode)
+            .await
             .ok_or_else(|| {
                 let msg = format!(
                     "Missing current state in DB for radiator [{}]",
@@ -264,8 +278,7 @@ pub async fn update_radiator(
                 );
                 log_error!("💣 {}", msg);
                 (StatusCode::BAD_REQUEST, msg)
-            })?
-            .clone();
+            })?;
 
         // Business rule inherited from regulator: ECO mode is manually forced and must not be overridden.
         if current_mode == RadiatorMode::ECO {
@@ -392,6 +405,90 @@ async fn apply_radiator_mode_change(
     Ok(())
 }
 
+/// Return the mode to use for the "already in this mode?" decision.
+///
+/// The persisted mode is trusted, except when the last real check on Heatzy is older
+/// than `heatzy_sync_interval`: the real mode is then read, and a drift (change made
+/// outside AVA) is written into `device_state_history`. If Heatzy cannot be read, the
+/// persisted mode is kept and the check is retried on the next call.
+async fn resolve_current_mode(
+    client: &tokio_postgres::Client,
+    state: &AppState,
+    radiator: RadiatorConfig,
+    db_mode: Option<RadiatorMode>,
+) -> Option<RadiatorMode> {
+    let last_sync = match state.heatzy_last_sync.lock() {
+        Ok(guard) => guard.get(radiator.radiator).copied(),
+        Err(_) => {
+            log_warn!("⚠️ Cannot read the Heatzy sync table, keep the persisted mode");
+            return db_mode;
+        }
+    };
+    if !sync_is_due(last_sync, Instant::now(), state.heatzy_sync_interval) {
+        return db_mode;
+    }
+
+    info!(
+        "\t🔎 Read real mode on Heatzy for radiator {} with DID {}",
+        radiator.radiator,
+        radiator_toolkit::masked_did(radiator.did)
+    );
+    let real_mode = match get_heatzy_mode(state, radiator.did).await {
+        Ok(mode) => mode,
+        Err(e) => {
+            log_error!(
+                "💣 Cannot read real mode of radiator {}, keep the persisted mode: {}",
+                radiator.radiator,
+                e
+            );
+            return db_mode;
+        }
+    };
+
+    if let Ok(mut guard) = state.heatzy_last_sync.lock() {
+        guard.insert(radiator.radiator, Instant::now());
+    }
+
+    if db_mode == Some(real_mode) {
+        info!(
+            "\t✅ Radiator {} real mode [{}] matches the persisted mode",
+            radiator.radiator,
+            mode_as_str(real_mode)
+        );
+        return Some(real_mode);
+    }
+
+    log_warn!(
+        "⚠️ Radiator {} drift: persisted mode [{}], real mode [{}]",
+        radiator.radiator,
+        db_mode.map(mode_as_str).unwrap_or("none"),
+        mode_as_str(real_mode)
+    );
+    match save_radiator_state(client, radiator.radiator, real_mode).await {
+        Ok(()) => info!(
+            "\t📝 Persisted real state for radiator {} as [{}]",
+            radiator.radiator,
+            mode_as_str(real_mode)
+        ),
+        Err(e) => {
+            log_error!(
+                "💣 Cannot persist real state for radiator {}: {}",
+                radiator.radiator,
+                e
+            );
+        }
+    }
+    Some(real_mode)
+}
+
+/// True when the real mode has never been read, or was read at least `interval` ago.
+fn sync_is_due(last_sync: Option<Instant>, now: Instant, interval: Duration) -> bool {
+    match last_sync {
+        None => true,
+        Some(last) => now.saturating_duration_since(last) >= interval,
+    }
+}
+
 async fn save_input_temperatures(
     client: &tokio_postgres::Client,
     payload: &UpdateRadiatorRequest,
@@ -488,6 +585,26 @@ async fn set_heatzy_mode(
 
     client.set_mode(did, mode).await?;
 
+    save_token_if_refreshed(&client, &previous_token)
+}
+
+/// Call Heatzy data API to read the mode currently applied on the radiator.
+async fn get_heatzy_mode(state: &AppState, did: &str) -> anyhow::Result<RadiatorMode> {
+    let client = HeatzyClient::new(
+        &state.heatzy_application_id,
+        &state.heatzy_username,
+        &state.heatzy_password,
+        state.heatzy_token.clone(),
+    );
+    let previous_token = client.current_token()?;
+
+    let mode = client.get_mode(did).await?;
+
+    save_token_if_refreshed(&client, &previous_token)?;
+    Ok(mode)
+}
+
+fn save_token_if_refreshed(client: &HeatzyClient, previous_token: &str) -> anyhow::Result<()> {
     let current_token = client.current_token()?;
     if current_token != previous_token {
         set_prop_value("heatzy.token", &current_token);
@@ -579,7 +696,20 @@ mod tests {
             heatzy_token: Arc::new(RwLock::new("token".to_string())),
             heatzy_username: "user".to_string(),
             heatzy_password: "password".to_string(),
+            heatzy_last_sync: Arc::new(Mutex::new(HashMap::new())),
+            heatzy_sync_interval: Duration::from_secs(3600),
         }
+    }
+
+    #[test]
+    fn sync_is_due_once_per_interval() {
+        let interval = Duration::from_secs(3600);
+        let now = Instant::now() + Duration::from_secs(10_000);
+        assert!(sync_is_due(None, now, interval));
+        assert!(!sync_is_due(Some(now - Duration::from_secs(10)), now, interval));
+        assert!(!sync_is_due(Some(now - Duration::from_secs(3599)), now, interval));
+        assert!(sync_is_due(Some(now - Duration::from_secs(3600)), now, interval));
+        assert!(sync_is_due(Some(now - Duration::from_secs(7200)), now, interval));
     }
 
     #[test]
