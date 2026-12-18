@@ -396,6 +396,14 @@ async fn apply_radiator_mode_change(
     .await?;
 
     save_radiator_state(client, radiator.radiator, mode).await?;
+
+    // Heatzy reports the new mode a few minutes later: reading it back now would show
+    // the old mode as a false drift. The command is the freshest known state, so the
+    // next real check is pushed back by one full interval.
+    if let Ok(mut guard) = state.heatzy_last_sync.lock() {
+        guard.insert(radiator.radiator, Instant::now());
+    }
+
     info!(
         "\t📝 Persisted new state for radiator {} as [{}]",
         radiator.radiator,
